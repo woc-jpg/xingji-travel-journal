@@ -664,12 +664,33 @@
     return !!host && !/__WB_/.test(host);
   }
 
+  // 内置轮廓数据 china-map.js 按需加载：只有走兜底分支才注入 script（单例 Promise，重复调用不重复注入）
+  let chinaMapDataPromise = null;
+  function ensureChinaMapData() {
+    if (window.CHINA_MAP && window.CHINA_MAP.provinces && window.CHINA_MAP.provinces.length) {
+      return Promise.resolve(true);
+    }
+    if (!chinaMapDataPromise) {
+      chinaMapDataPromise = new Promise(resolve => {
+        const s = document.createElement('script');
+        s.src = 'china-map.js';
+        s.async = true;
+        s.onload = () => resolve(!!(window.CHINA_MAP && window.CHINA_MAP.provinces && window.CHINA_MAP.provinces.length));
+        s.onerror = () => { chinaMapDataPromise = null; resolve(false); };
+        document.head.appendChild(s);
+      });
+    }
+    return chinaMapDataPromise;
+  }
+
   function initMap() {
     if (mapReady || map) return;
     // 没有可用的地图代理（常见于直接双击 index.html）→ 直接上内置轮廓图，
     // 不再硬着头皮初始化一个拿不到底图的腾讯地图。
     if (!window.TMap || !mapProxyUsable()) {
-      initStaticMap();
+      const host = $('#mapCanvas');
+      if (host && !host.firstChild) host.innerHTML = '<div class="map-fallback">正在加载内置地图…</div>';
+      ensureChinaMapData().then(ok => initStaticMap(ok ? 'no-proxy' : 'data-missing'));
       return;
     }
     try {
@@ -772,7 +793,9 @@
       // 腾讯地图初始化失败（鉴权、几何数据异常等）→ 退回内置轮廓图，至少地图还能用
       try { console.warn('[行迹] 腾讯地图初始化失败，改用内置轮廓图：', e); } catch (_) { /* 忽略 */ }
       map = null;
-      initStaticMap(e);
+      const host = $('#mapCanvas');
+      if (host && !host.querySelector('.smap')) host.innerHTML = '<div class="map-fallback">正在加载内置地图…</div>';
+      ensureChinaMapData().then(ok => initStaticMap(ok ? 'sdk-error' : 'data-missing'));
     }
   }
 

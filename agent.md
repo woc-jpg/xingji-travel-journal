@@ -70,12 +70,11 @@
 ```html
 <script src="data.js"></script>
 <script src="counties.js"></script>
-<script src="china-map.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <script src="app.js"></script>
 ```
 
-`app.js` 启动时立即读取 `window.CITIES`，依赖顺序错误会直接白屏；`china-map.js` 缺失时兜底地图会显示"内置地图数据没加载出来"。
+`app.js` 启动时立即读取 `window.CITIES`，依赖顺序错误会直接白屏。`china-map.js` **不在 HTML 里静态引入**，而是按需加载：`initMap()` 走兜底分支或腾讯地图初始化抛异常时，由 `ensureChinaMapData()`（单例 Promise，`app.js` ~L668）动态注入 `<script src="china-map.js">`，加载完成后再 `initStaticMap()`；文件缺失时兜底地图显示"内置地图数据没加载出来"。在线地图正常时永远不会拉这个文件（省 58KB gzip）。
 
 ---
 
@@ -215,7 +214,7 @@ Hash 路由，`app.js` 的 `parseHash()` / `navigate()` 解析。
 
 ## 9. 验证方法（没有正式测试套件）
 
-1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js`
+1. **语法**：`node --check app.js 1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js`1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js` node --check data.js 1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js`1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js` node --check counties.js 1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js`1. **语法**：`node --check app.js && node --check data.js && node --check counties.js && node --check china-map.js` node --check china-map.js`
 2. **ID 引用完整性**：用脚本提取 `app.js` 里所有 `$('#id')`，确认 `index.html` 都有对应 `id`。
 3. **无头浏览器链路测试**（用过，有效）：
    - 起本地静态服务器（`python -m http.server 8899`），写一个临时 `__verify.html`，用同源 `<iframe>` 打开应用。
@@ -252,7 +251,7 @@ Hash 路由，`app.js` 的 `parseHash()` / `navigate()` 解析。
 4. **图片存 data URL**：记录多、照片大时 localStorage 容易满（约 5MB）。后续可改为对象存储 / IndexedDB，记录里只存 URL。
 5. **草稿状态未落地**：`status: 'draft'` 已有过滤逻辑，但没有草稿 UI 和自动保存。
 6. **同步无细粒度冲突 UI**：仅按 `updatedAt/createdAt` 取新，冲突时静默覆盖较旧版本。
-7. **`counties.js` 196KB + `china-map.js` 176KB 同步加载**：合计 gzip 约 108KB，可考虑按需加载（例如只在兜底模式下才拉 china-map.js）。
+7. **`counties.js` 196KB 同步加载**：`china-map.js` 已改为按需加载（只在兜底模式下注入，在线地图不拉）；`counties.js` 仍同步加载，可考虑再优化。
 8. **无自动化测试**：目前靠上面的无头浏览器脚本手动回归。
 9. **无 PWA / 离线壳**：断网时页面资源（Tailwind / 字体 / 云 SDK）加载失败，兜底地图和本地数据仍可用，但样式会降级。
 

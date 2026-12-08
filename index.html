@@ -391,7 +391,7 @@
 
   <script src="data.js"></script>
   <script src="counties.js"></script>
-  <script src="china-map.js"></script>
+  <!-- china-map.js 改为按需加载：只有走内置轮廓图兜底时才由 app.js 动态注入，在线地图场景少拉 58KB -->
   <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
   <script src="app.js"></script>
 </body>
