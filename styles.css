@@ -370,6 +370,86 @@ a { color: inherit; text-decoration: none; }
   line-height: 2;
 }
 
+/* ---------- 内置轮廓图（拿不到在线地图服务时的兜底底图） ---------- */
+.smap {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background:
+    radial-gradient(80% 70% at 50% 45%, rgba(24, 54, 92, .55), rgba(7, 15, 26, 0) 70%),
+    var(--bg);
+}
+.smap:active { cursor: grabbing; }
+.smap-prov {
+  fill: rgba(20, 41, 70, .78);
+  stroke: rgba(126, 178, 226, .34);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transition: fill .18s ease, stroke .18s ease;
+}
+.smap-prov:hover { fill: rgba(30, 62, 100, .9); stroke: rgba(95, 228, 255, .55); }
+.smap-dash {
+  fill: none;
+  stroke: rgba(126, 178, 226, .55);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.smap-arc {
+  fill: none;
+  stroke: rgba(95, 228, 255, .5);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 6;
+}
+.smap-dot { fill: #cad6e7; opacity: .78; cursor: pointer; }
+.smap-dot-lit { fill: #6fe7ff; cursor: pointer; }
+.smap-dot-halo { fill: rgba(95, 228, 255, .14); stroke: rgba(54, 192, 220, .8); stroke-width: 1; }
+.smap-city-dot { fill: #6fe7ff; stroke: #071323; stroke-width: 1.6; }
+.smap-city-halo { fill: rgba(95, 228, 255, .12); }
+.smap-city-label {
+  fill: #cef2f9;
+  font-size: 11px;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #08101a;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.smap-hit, .smap-city { cursor: pointer; }
+.smap-hit:hover .smap-dot-lit, .smap-city:hover .smap-city-dot { fill: #ffffff; }
+.smap-pulse-ring {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: smap-ring 1.2s ease-out infinite;
+}
+@keyframes smap-ring {
+  from { transform: scale(.4); opacity: .9; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+.map-mode-note {
+  position: absolute;
+  right: 18px; top: 104px;
+  z-index: 6;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: .06em;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  border-radius: var(--radius);
+  backdrop-filter: blur(10px);
+}
+.map-mode-note[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .smap-pulse-ring { animation: none; opacity: 0; }
+}
+
 .map-tooltip {
   position: fixed;
   z-index: 90;

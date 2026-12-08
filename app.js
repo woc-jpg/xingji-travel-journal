@@ -11,6 +11,19 @@
   const $ = sel => document.querySelector(sel);
   const $$ = sel => Array.from(document.querySelectorAll(sel));
 
+  // 统一的一帧调度：优先 rAF；后台标签页、无头浏览器里 rAF 可能不回调，
+  // 40ms 后用定时器兜底，动画和悬浮检测不会就此卡死。
+  function nextFrame(cb) {
+    let done = false;
+    const run = () => { if (done) return; done = true; cb(); };
+    const id = requestAnimationFrame(run);
+    setTimeout(() => {
+      if (done) return;
+      try { cancelAnimationFrame(id); } catch (e) { /* 忽略 */ }
+      run();
+    }, 40);
+  }
+
   let memoryStore = null;
   let storageWarning = false;
   let pendingPhotos = [];
@@ -82,19 +95,34 @@
   const CLOUD_TABLE = 'journal_records';
   const DIRTY_KEY = 'xingji.dirty.v1';
   const TOMB_KEY = 'xingji.tombstones.v1';
-  // WorkBuddy 云服务公开配置（激活时返回，可放前端；无任何私密密钥）
-  const CLOUD_CONFIG = {
-    endpoint: 'https://xingji-travel-42295.app.workbuddy.host',
-    oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
-    publishableKey: 'wbpk_2P9WrgrbwgsbwBEsm1HOoZ_OjImysZMF3DEqfNIIzooHPs7krCBKdDq'
-  };
+  /* 云同步是可选的：没有配置就不连，记录只保存在本机浏览器里。
+     原项目的那个云实例已经下线（接口返回 404「链接已失效」），
+     所以默认留空——否则每次打开都会白等一次请求，再弹一句「已暂存在本地」。
+     想要跨设备同步时，把自己的云服务填进来。两种方式任选：
+       1) 直接改下面的 endpoint / publishableKey；
+       2) 不改代码，在浏览器控制台执行：
+          localStorage.setItem('xingji.cloud.v1', JSON.stringify({
+            endpoint: 'https://你的实例.app.workbuddy.host',
+            oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
+            publishableKey: 'wbpk_xxx'
+          }))
+     注意 publishableKey 会暴露给前端访问者，只能放公开可用的 key。 */
+  const CLOUD_CONFIG = (function () {
+    const fallback = null; // 想写死就在这里填 { endpoint, oauthRelayBaseUrl, publishableKey }
+    let custom = null;
+    try { custom = JSON.parse(localStorage.getItem('xingji.cloud.v1') || 'null'); } catch (e) { custom = null; }
+    const cfg = (custom && custom.endpoint) ? custom : fallback;
+    return cfg && cfg.endpoint ? cfg : null;
+  })();
 
   let cloud = null;
-  try {
-    if (window.WorkBuddyCloud && window.WorkBuddyCloud.createWorkBuddyCloud) {
-      cloud = window.WorkBuddyCloud.createWorkBuddyCloud(CLOUD_CONFIG);
-    }
-  } catch (e) { cloud = null; }
+  if (CLOUD_CONFIG) {
+    try {
+      if (window.WorkBuddyCloud && window.WorkBuddyCloud.createWorkBuddyCloud) {
+        cloud = window.WorkBuddyCloud.createWorkBuddyCloud(CLOUD_CONFIG);
+      }
+    } catch (e) { cloud = null; }
+  }
 
   let syncTimer = 0;
   let syncing = false;
@@ -479,6 +507,8 @@
       renderStats();
       renderRecent();
       initMap();
+      // 内置轮廓图在视图隐藏时量不到尺寸，切回来时重新量一次
+      if (SMAP.active) smapMeasure();
       if (mapReady) refreshMarkers();
     } else if (name === 'timeline') {
       renderStats();
@@ -627,10 +657,19 @@
     }, { passive: false, capture: true });
   }
 
+  // 地图代理是否可用：WorkBuddy 预览会把 __WB_ 占位符换成真实地址；
+  // 下载到本地后这两个占位符原封不动，请求必然打空，瓦片一片黑。
+  function mapProxyUsable() {
+    const host = (window._TMapSecurityConfig && window._TMapSecurityConfig.serviceHost) || '';
+    return !!host && !/__WB_/.test(host);
+  }
+
   function initMap() {
     if (mapReady || map) return;
-    if (!window.TMap) {
-      $('#mapCanvas').innerHTML = '<div class="map-fallback">地图暂时无法加载。<br>请确认在 WorkBuddy 预览环境中打开本页面。</div>';
+    // 没有可用的地图代理（常见于直接双击 index.html）→ 直接上内置轮廓图，
+    // 不再硬着头皮初始化一个拿不到底图的腾讯地图。
+    if (!window.TMap || !mapProxyUsable()) {
+      initStaticMap();
       return;
     }
     try {
@@ -724,77 +763,72 @@
       bindMarkerHover();
 
       markers.on('click', function (evt) {
-        const id = evt && evt.geometry && evt.geometry.id;
-        if (!id) return;
-        // 省级点：飞到该省中心，露出省内已点亮的城市点
-        if (id.indexOf('p:') === 0) {
-          const pname = id.slice(2);
-          const pc = provinceCenter(pname);
-          const count = uniqueCities(getRecords()).filter(c => provinceOf(c) === pname).length;
-          if (pc) {
-            flyTo(pc[0], pc[1], 5.5);
-            pulseAt(pc[0], pc[1]);
-          }
-          showToast(count
-            ? `${pname} 已点亮 ${count} 座城市`
-            : `还没点亮「${pname}」，去记录第一站吧`);
-          return;
-        }
-        if (uniqueCities(getRecords()).includes(id)) {
-          location.hash = '#/city/' + encodeURIComponent(id);
-        } else {
-          // 还没去过的城市：一键跳到新增记录并预填城市，让地图直接成为录入入口
-          location.hash = '#/new?city=' + encodeURIComponent(id);
-          showToast(`还没去过「${id}」？写下第一段回忆吧`);
-        }
+        handleMapPointClick(evt && evt.geometry && evt.geometry.id);
       });
 
       mapReady = true;
       refreshMarkers();
     } catch (e) {
-      // 把具体原因透出来，方便定位（鉴权失败 / 几何数据异常等一目了然）
-      $('#mapCanvas').innerHTML = '<div class="map-fallback">地图初始化失败，请刷新页面重试。<br><small>' + escapeHtml(e && e.message ? e.message : String(e)) + '</small></div>';
+      // 腾讯地图初始化失败（鉴权、几何数据异常等）→ 退回内置轮廓图，至少地图还能用
+      try { console.warn('[行迹] 腾讯地图初始化失败，改用内置轮廓图：', e); } catch (_) { /* 忽略 */ }
+      map = null;
+      initStaticMap(e);
+    }
+  }
+
+  // 地图上任意点位（省 / 市）被点击后的统一处理：SDK 与内置轮廓图共用
+  function handleMapPointClick(id) {
+    if (!id) return;
+    // 省级点：飞到该省中心，露出省内已点亮的城市点
+    if (id.indexOf('p:') === 0) {
+      const pname = id.slice(2);
+      const pc = provinceCenter(pname);
+      const count = uniqueCities(getRecords()).filter(c => provinceOf(c) === pname).length;
+      if (pc) {
+        flyTo(pc[0], pc[1], 5.5);
+        pulseAt(pc[0], pc[1]);
+      }
+      showToast(count
+        ? `${pname} 已点亮 ${count} 座城市`
+        : `还没点亮「${pname}」，去记录第一站吧`);
+      return;
+    }
+    if (uniqueCities(getRecords()).includes(id)) {
+      location.hash = '#/city/' + encodeURIComponent(id);
+    } else {
+      // 还没去过的城市：一键跳到新增记录并预填城市，让地图直接成为录入入口
+      location.hash = '#/new?city=' + encodeURIComponent(id);
+      showToast(`还没去过「${id}」？写下第一段回忆吧`);
     }
   }
 
   function refreshMarkers() {
-    if (!mapReady || !markers) return;
+    if (!mapReady) return;
     const visited = new Set(uniqueCities(getRecords()));
     // 点亮省份集合：只要该省有任一已点亮城市即算点亮
     const litProvinces = new Set(uniqueCities(getRecords()).map(provinceOf));
 
+    // 内置轮廓图有自己的绘制逻辑，不走腾讯地图的图层对象
+    if (SMAP.active) {
+      markerPoints = markerPointList(visited);
+      window.__xingjiMarkerPoints = markerPoints; // 调试/无头测试用
+      smapDrawDynamic(visited, litProvinces);
+      return;
+    }
+    if (!markers) return;
+
     // 省级点：34 个省级区划常驻显示（该省有点亮城市则用霓虹样式，否则灰点）。
     // 城市点：只画已点亮（有记录）的城市，未点亮的城市不再铺满地图。
-    const provinces = [];
-    (window.CITIES || []).forEach(c => {
-      if (c[1] && !provinces.includes(c[1])) provinces.push(c[1]);
-    });
-    const geometries = provinces.map(p => {
-      const pc = provinceCenter(p);
-      if (!pc) return null;
-      return {
-        id: 'p:' + p,
-        styleId: litProvinces.has(p) ? 'visited' : 'unvisited',
-        position: new TMap.LatLng(pc[0], pc[1])
-      };
-    }).filter(Boolean);
-    window.CITIES.filter(c => visited.has(c[0])).forEach(c => {
-      geometries.push({
-        id: c[0],
-        styleId: 'visited',
-        position: new TMap.LatLng(c[2], c[3])
-      });
-    });
+    const geometries = markerPointList(visited).map(p => ({
+      id: p.type === 'province' ? 'p:' + p.name : p.name,
+      styleId: p.type === 'province' && !litProvinces.has(p.name) ? 'unvisited' : 'visited',
+      position: new TMap.LatLng(p.lat, p.lng)
+    }));
     markers.setGeometries(geometries);
     window.__xingjiMarkers = markers; // 调试/无头测试用
 
     // 悬浮邻近判定点表：常驻省级点 + 已点亮城市点
-    markerPoints = geometries.map(g => ({
-      name: g.id.indexOf('p:') === 0 ? g.id.slice(2) : g.id,
-      lat: g.position.lat,
-      lng: g.position.lng,
-      type: g.id.indexOf('p:') === 0 ? 'province' : 'city'
-    }));
+    markerPoints = markerPointList(visited);
     window.__xingjiMarkerPoints = markerPoints; // 调试/无头测试用
 
     if (labels) {
@@ -814,20 +848,43 @@
     if (polylines) {
       try {
         const visitedCities = window.CITIES.filter(c => visited.has(c[0]));
-        const ordered = getRecords().slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-        const homeName = ordered.length ? ordered[0].city : (visitedCities[0] && visitedCities[0][0]);
-        const home = visitedCities.find(c => c[0] === homeName) || visitedCities[0];
-        const geometries = [];
-        if (home && visitedCities.length > 1) {
-          visitedCities.forEach(c => {
-            if (c[0] === home[0]) return;
-            const path = arcPoints(home[2], home[3], c[2], c[3], 24);
-            geometries.push({ id: 'line-' + c[0], styleId: 'glow', path });
-          });
-        }
-        polylines.setGeometries(geometries);
+        polylines.setGeometries(journeyArcs(visitedCities).map(g => ({
+          id: g.id,
+          styleId: 'glow',
+          path: g.path.map(p => new TMap.LatLng(p.lat, p.lng))
+        })));
       } catch (e) { /* 飞线失败不影响点亮 */ }
     }
+  }
+
+  // 需要在地图上出现的点：34 个省会点常驻 + 已点亮城市
+  function markerPointList(visited) {
+    const list = [];
+    const provinces = [];
+    (window.CITIES || []).forEach(c => {
+      if (c[1] && !provinces.includes(c[1])) provinces.push(c[1]);
+    });
+    provinces.forEach(p => {
+      const pc = provinceCenter(p);
+      if (pc) list.push({ name: p, lat: pc[0], lng: pc[1], type: 'province' });
+    });
+    (window.CITIES || []).filter(c => visited.has(c[0])).forEach(c => {
+      list.push({ name: c[0], lat: c[2], lng: c[3], type: 'city' });
+    });
+    return list;
+  }
+
+  // 旅行飞线：以最早到访的城市为起点，连向其余已点亮城市
+  function journeyArcs(visitedCities) {
+    const list = visitedCities || window.CITIES.filter(c => uniqueCities(getRecords()).includes(c[0]));
+    if (list.length < 2) return [];
+    const ordered = getRecords().slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const homeName = ordered.length ? ordered[0].city : list[0][0];
+    const home = list.find(c => c[0] === homeName) || list[0];
+    return list.filter(c => c[0] !== home[0]).map(c => ({
+      id: 'line-' + c[0],
+      path: arcPoints(home[2], home[3], c[2], c[3], 24)
+    }));
   }
 
   // 两点之间的抛物线弧（lat/lng 线性插值 + 垂直抬升）
@@ -844,7 +901,7 @@
       const u = 1 - t;
       const lat = u * u * lat1 + 2 * u * t * ctrlLat + t * t * lat2;
       const lng = u * u * lng1 + 2 * u * t * ctrlLng + t * t * lng2;
-      pts.push(new TMap.LatLng(lat, lng));
+      pts.push({ lat: lat, lng: lng });
     }
     return pts;
   }
@@ -918,7 +975,7 @@
       let best = null, bestD = Infinity;
       for (const p of markerPoints) {
         let s;
-        try { s = map.projectToContainer(new TMap.LatLng(p.lat, p.lng)); }
+        try { s = projectLatLng(p.lat, p.lng); }
         catch (err) { continue; }
         const d = Math.hypot(s.x - px, s.y - py);
         if (d < bestD) { bestD = d; best = { p, s }; }
@@ -932,16 +989,384 @@
 
     host.addEventListener('mousemove', e => {
       lastX = e.clientX; lastY = e.clientY;
-      if (!raf) raf = requestAnimationFrame(probe);
+      if (!raf) {
+        raf = 1;
+        nextFrame(() => { raf = 0; probe(); });
+      }
     });
     host.addEventListener('mouseleave', hideTooltip);
   }
+
+
+  /* ---------- 内置轮廓地图（拿不到地图服务时的兜底底图） ----------
+     从 GitHub 下载后双击 index.html：没有 WorkBuddy 预览注入的地图代理，
+     腾讯地图拿得到点位却拿不到瓦片，页面上就是一片黑底加几个孤立的小点。
+     这里用随包携带的 china-map.js（含台湾、港澳、南海九段线）自己画一张图：
+     省界、点位、飞线、拖拽、滚轮缩放、双指捏合、悬浮提示全部在本地完成，
+     不依赖任何外部服务。有真地图代理时（WorkBuddy 预览）仍然走腾讯地图，
+     这段代码不会被执行。 */
+  const SMAP_KX = Math.cos(35 * Math.PI / 180);   // 经度方向的压缩，避免中国区域被横向拉宽
+  const SMAP_NS = 'http://www.w3.org/2000/svg';
+  const SMAP = {
+    active: false, host: null, geo: null, dyn: null, pulse: null,
+    w: 0, h: 0, k: 0, baseK: 0, lat: 28.5, lng: 104,
+    pointers: new Map(), pinch: null, pinchBase: null, moved: false,
+    viewPending: false, flyToken: 0
+  };
+
+  function smapProject(lat, lng) {
+    return {
+      x: SMAP.w / 2 + (lng - SMAP.lng) * SMAP.k * SMAP_KX,
+      y: SMAP.h / 2 - (lat - SMAP.lat) * SMAP.k
+    };
+  }
+
+  function smapUnproject(x, y) {
+    return {
+      lng: SMAP.lng + (x - SMAP.w / 2) / (SMAP.k * SMAP_KX),
+      lat: SMAP.lat - (y - SMAP.h / 2) / SMAP.k
+    };
+  }
+
+  // 经纬度 → 屏幕坐标。两种地图共用，悬浮提示、脉冲光圈都走这里
+  function projectLatLng(lat, lng) {
+    if (SMAP.active) return smapProject(lat, lng);
+    return map.projectToContainer(new TMap.LatLng(lat, lng));
+  }
+
+  function smapClampK(k) {
+    return Math.max(SMAP.baseK * 0.95, Math.min(SMAP.baseK * 120, k));
+  }
+
+  // 世界坐标取 (经度, -纬度)：这样 SVG 的 scale 可以直接是正数，纬度越大越靠上
+  function smapRingD(flat) {
+    if (!flat || flat.length < 6) return '';
+    let d = 'M' + flat[0] + ' ' + (-flat[1]);
+    for (let i = 2; i < flat.length; i += 2) d += 'L' + flat[i] + ' ' + (-flat[i + 1]);
+    return d + 'Z';
+  }
+
+  function smapLineD(flat) {
+    if (!flat || flat.length < 4) return '';
+    let d = 'M' + flat[0] + ' ' + (-flat[1]);
+    for (let i = 2; i < flat.length; i += 2) d += 'L' + flat[i] + ' ' + (-flat[i + 1]);
+    return d;
+  }
+
+  function initStaticMap(reason) {
+    const host = $('#mapCanvas');
+    if (!host || SMAP.active || mapReady) return;
+    const geo = window.CHINA_MAP;
+    if (!geo || !geo.provinces || !geo.provinces.length) {
+      host.innerHTML = '<div class="map-fallback">内置地图数据没加载出来。<br>请确认 china-map.js 与本页面在同一目录下，然后刷新。</div>';
+      return;
+    }
+
+    SMAP.host = host;
+    SMAP.active = true;
+    host.innerHTML = '';
+
+    const svg = document.createElementNS(SMAP_NS, 'svg');
+    svg.setAttribute('class', 'smap');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', '足迹地图（内置轮廓图）');
+
+    const geoLayer = document.createElementNS(SMAP_NS, 'g');
+    geolayerSetup(geoLayer, geo);
+    const dynLayer = document.createElementNS(SMAP_NS, 'g');
+    dynLayer.setAttribute('class', 'smap-dyn');
+    const pulseLayer = document.createElementNS(SMAP_NS, 'g');
+    pulseLayer.setAttribute('class', 'smap-pulse');
+
+    svg.appendChild(geoLayer);
+    svg.appendChild(dynLayer);
+    svg.appendChild(pulseLayer);
+    SMAP.geo = geoLayer;
+    SMAP.dyn = dynLayer;
+    SMAP.pulse = pulseLayer;
+    host.appendChild(svg);
+
+    smapBindGestures();
+    bindMarkerHover();
+    smapMeasure();
+    mapReady = true;
+
+    // 明说当前是内置轮廓图，别让人以为地图坏了
+    const note = $('#mapModeNote');
+    if (note) {
+      note.hidden = false;
+      note.textContent = '内置轮廓图 · 未连接在线地图';
+    }
+    window.__xingjiStaticMap = SMAP; // 调试用
+    if (reason) {
+      try { console.warn('[行迹] 已切换到内置轮廓图：', reason); } catch (e) { /* 忽略 */ }
+    }
+    refreshMarkers();
+  }
+
+  // 省界与九段线只画一次，之后靠一层 transform 完成平移缩放
+  function geolayerSetup(g, geo) {
+    g.setAttribute('class', 'smap-geo');
+    geo.provinces.forEach(p => {
+      const path = document.createElementNS(SMAP_NS, 'path');
+      path.setAttribute('d', p.rings.map(smapRingD).join(''));
+      path.setAttribute('class', 'smap-prov');
+      path.setAttribute('data-prov', p.name);
+      path.setAttribute('vector-effect', 'non-scaling-stroke');
+      g.appendChild(path);
+    });
+    (geo.nineDash || []).forEach(flat => {
+      const path = document.createElementNS(SMAP_NS, 'path');
+      path.setAttribute('d', smapLineD(flat));
+      path.setAttribute('class', 'smap-dash');
+      path.setAttribute('vector-effect', 'non-scaling-stroke');
+      g.appendChild(path);
+    });
+  }
+
+  function smapMeasure() {
+    if (!SMAP.active || !SMAP.host) return;
+    const r = SMAP.host.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return; // 视图切走时尺寸为 0，等回来再算
+    SMAP.w = r.width;
+    SMAP.h = r.height;
+    // 经度 73–135E、纬度 3–54N：包含南海诸岛，正好铺满并留一点边距
+    const base = Math.min(SMAP.w / (62 * SMAP_KX), SMAP.h / 51) * 0.92;
+    if (!SMAP.baseK) {
+      SMAP.baseK = base;
+      SMAP.k = base;
+    } else if (Math.abs(base - SMAP.baseK) > 0.001) {
+      // 窗口尺寸变了：按比例缩放，保持当前看到的位置
+      SMAP.k = SMAP.k * (base / SMAP.baseK);
+      SMAP.baseK = base;
+    }
+    SMAP.k = smapClampK(SMAP.k);
+    smapApplyView();
+  }
+
+  function smapApplyView() {
+    if (!SMAP.active || !SMAP.geo) return;
+    const sx = SMAP.k * SMAP_KX;
+    const sy = SMAP.k;
+    const tx = SMAP.w / 2 - sx * SMAP.lng;
+    const ty = SMAP.h / 2 + sy * SMAP.lat;
+    SMAP.geo.setAttribute('transform',
+      'translate(' + tx.toFixed(2) + ' ' + ty.toFixed(2) + ') scale(' + sx.toFixed(4) + ' ' + sy.toFixed(4) + ')');
+    smapDrawDynamic();
+  }
+
+  function smapRequestView() {
+    if (SMAP.viewPending) return;
+    SMAP.viewPending = true;
+    nextFrame(() => {
+      SMAP.viewPending = false;
+      smapApplyView();
+    });
+  }
+
+  // 点位层：飞线、省份点、城市点与名称，每次视图变化重算屏幕坐标
+  function smapDrawDynamic(visited, litProvinces) {
+    if (!SMAP.active || !SMAP.dyn) return;
+    visited = visited || new Set(uniqueCities(getRecords()));
+    litProvinces = litProvinces || new Set(uniqueCities(getRecords()).map(provinceOf));
+    const parts = [];
+
+    journeyArcs(window.CITIES.filter(c => visited.has(c[0]))).forEach(g => {
+      const d = g.path.map((p, i) => {
+        const s = smapProject(p.lat, p.lng);
+        return (i ? 'L' : 'M') + s.x.toFixed(1) + ' ' + s.y.toFixed(1);
+      }).join('');
+      parts.push('<path class="smap-arc" d="' + d + '"/>');
+    });
+
+    const provinces = [];
+    (window.CITIES || []).forEach(c => {
+      if (c[1] && !provinces.includes(c[1])) provinces.push(c[1]);
+    });
+    provinces.forEach(p => {
+      const pc = provinceCenter(p);
+      if (!pc) return;
+      const s = smapProject(pc[0], pc[1]);
+      const x = s.x.toFixed(1), y = s.y.toFixed(1);
+      if (litProvinces.has(p)) {
+        parts.push('<g class="smap-hit" data-point="p:' + escapeHtml(p) + '">' +
+          '<circle class="smap-dot-halo" cx="' + x + '" cy="' + y + '" r="9"/>' +
+          '<circle class="smap-dot-lit" cx="' + x + '" cy="' + y + '" r="4.2"/>' +
+          '</g>');
+      } else {
+        parts.push('<circle class="smap-dot" data-point="p:' + escapeHtml(p) + '" cx="' + x + '" cy="' + y + '" r="2.4"/>');
+      }
+    });
+
+    window.CITIES.filter(c => visited.has(c[0])).forEach(c => {
+      const s = smapProject(c[2], c[3]);
+      const x = s.x.toFixed(1), y = s.y.toFixed(1);
+      parts.push('<g class="smap-city" data-point="' + escapeHtml(c[0]) + '">' +
+        '<circle class="smap-city-halo" cx="' + x + '" cy="' + y + '" r="10"/>' +
+        '<circle class="smap-city-dot" cx="' + x + '" cy="' + y + '" r="4.8"/>' +
+        '<text class="smap-city-label" x="' + x + '" y="' + (s.y - 13).toFixed(1) + '">' + escapeHtml(c[0]) + '</text>' +
+        '</g>');
+    });
+
+    SMAP.dyn.innerHTML = parts.join('');
+  }
+
+  // 拖拽 / 滚轮 / 双指捏合 / 点击
+  function smapBindGestures() {
+    const host = SMAP.host;
+    if (!host || host.dataset.smapBound === '1') return;
+    host.dataset.smapBound = '1';
+
+    const localOf = e => {
+      const r = host.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+
+    // 以某个屏幕点为锚缩放：缩放前后该点下方的地理位置保持不动
+    const zoomAt = (px, py, factor) => {
+      const anchor = smapUnproject(px, py);
+      SMAP.k = smapClampK(SMAP.k * factor);
+      const after = smapProject(anchor.lat, anchor.lng);
+      SMAP.lng += (px - after.x) / (SMAP.k * SMAP_KX);
+      SMAP.lat -= (py - after.y) / SMAP.k;
+    };
+
+    const pinchState = () => {
+      const pts = Array.from(SMAP.pointers.values());
+      if (pts.length < 2) return null;
+      return {
+        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1,
+        mid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      };
+    };
+
+    host.addEventListener('pointerdown', e => {
+      if (e.button != null && e.button > 0) return;
+      try { host.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+      SMAP.pointers.set(e.pointerId, localOf(e));
+      SMAP.moved = false;
+      SMAP.pinchBase = SMAP.pointers.size >= 2 ? pinchState() : null;
+    });
+
+    host.addEventListener('pointermove', e => {
+      if (!SMAP.pointers.has(e.pointerId)) return;
+      const prev = SMAP.pointers.get(e.pointerId);
+      const cur = localOf(e);
+      SMAP.pointers.set(e.pointerId, cur);
+
+      if (SMAP.pointers.size >= 2) {
+        const now = pinchState();
+        if (!now) return;
+        if (!SMAP.pinchBase) { SMAP.pinchBase = now; return; }
+        const base = SMAP.pinchBase;
+        const factor = now.dist / base.dist;
+        const anchor = smapUnproject(base.mid.x, base.mid.y);
+        SMAP.k = smapClampK(SMAP.k * factor);
+        const after = smapProject(anchor.lat, anchor.lng);
+        SMAP.lng += (now.mid.x - after.x) / (SMAP.k * SMAP_KX);
+        SMAP.lat -= (now.mid.y - after.y) / (SMAP.k);
+        SMAP.pinchBase = now;
+        SMAP.moved = true;
+        smapRequestView();
+        return;
+      }
+
+      const dx = cur.x - prev.x;
+      const dy = cur.y - prev.y;
+      if (Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y) > 1) SMAP.moved = true;
+      if (!dx && !dy) return;
+      SMAP.lng -= dx / (SMAP.k * SMAP_KX);
+      SMAP.lat += dy / SMAP.k;
+      smapRequestView();
+    });
+
+    const release = e => {
+      SMAP.pointers.delete(e.pointerId);
+      if (SMAP.pointers.size < 2) SMAP.pinchBase = null;
+    };
+    host.addEventListener('pointerup', release);
+    host.addEventListener('pointercancel', release);
+    host.addEventListener('pointerleave', release);
+
+    host.addEventListener('wheel', e => {
+      if (!SMAP.active) return;
+      e.preventDefault();
+      const p = localOf(e);
+      const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0016));
+      zoomAt(p.x, p.y, factor);
+      smapRequestView();
+    }, { passive: false });
+
+    host.addEventListener('click', e => {
+      if (SMAP.moved) return; // 拖拽结束的那一下不算点击
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const point = t.closest('[data-point]');
+      if (point) { handleMapPointClick(point.getAttribute('data-point')); return; }
+      // 点省份面同样飞入该省（面比小圆点更好点）
+      const prov = t.closest('[data-prov]');
+      if (prov) handleMapPointClick('p:' + prov.getAttribute('data-prov'));
+    });
+
+    window.addEventListener('resize', () => { if (SMAP.active) smapMeasure(); });
+  }
+
+  // 省 / 市 / 区域定位：动画飞到目标并把缩放拉到合适级别
+  function smapFlyTo(lat, lng, zoom) {
+    const curLevel = Math.log(SMAP.k / SMAP.baseK) / Math.log(1.9) + 4;
+    const targetLevel = Math.max(curLevel, zoom || 8);
+    smapAnimateTo(lat, lng, SMAP.baseK * Math.pow(1.9, targetLevel - 4));
+  }
+
+  function smapAnimateTo(lat, lng, targetK) {
+    const token = ++SMAP.flyToken;
+    const from = { lat: SMAP.lat, lng: SMAP.lng, k: SMAP.k };
+    const to = { lat: lat, lng: lng, k: smapClampK(targetK) };
+    const t0 = performance.now();
+    const dur = 900;
+    const step = () => {
+      if (token !== SMAP.flyToken) return; // 被新的动画接管了
+      const t = Math.min(1, (performance.now() - t0) / dur);
+      const e = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      SMAP.lat = from.lat + (to.lat - from.lat) * e;
+      SMAP.lng = from.lng + (to.lng - from.lng) * e;
+      // 缩放按对数插值，观感才线性
+      SMAP.k = Math.exp(Math.log(from.k) + (Math.log(to.k) - Math.log(from.k)) * e);
+      smapApplyView();
+      if (t < 1) nextFrame(step);
+    };
+    nextFrame(step);
+  }
+
+  function smapResetView() {
+    smapAnimateTo(28.5, 104, SMAP.baseK);
+  }
+
+  function smapZoomBy(delta) {
+    smapAnimateTo(SMAP.lat, SMAP.lng, SMAP.k * Math.pow(1.9, delta));
+  }
+
+  function smapPulse(lat, lng) {
+    if (!SMAP.pulse) return;
+    const s = smapProject(lat, lng);
+    const c = document.createElementNS(SMAP_NS, 'circle');
+    c.setAttribute('class', 'smap-pulse-ring');
+    c.setAttribute('cx', s.x.toFixed(1));
+    c.setAttribute('cy', s.y.toFixed(1));
+    c.setAttribute('r', 8);
+    SMAP.pulse.appendChild(c);
+    setTimeout(() => { if (c.parentNode) c.parentNode.removeChild(c); }, 2400);
+  }
+
 
 
   /* ---------- 地图选点与缩放增强 ---------- */
 
   // 平滑飞到任意坐标（城市中心 / 省份中心 / 在线搜到的县区景点都能用）
   function flyTo(lat, lng, zoom) {
+    if (SMAP.active) { smapFlyTo(lat, lng, zoom); return; }
     if (!mapReady || !map || !window.TMap) return;
     try {
       const from = map.getCenter();
@@ -989,6 +1414,7 @@
 
   // 在任意坐标上叠一个短促的脉冲光圈标记，几秒后自动移除
   function pulseAt(lat, lng, id) {
+    if (SMAP.active) { smapPulse(lat, lng); return; }
     try {
       if (!pulseMarkers) {
         pulseMarkers = new TMap.MultiMarker({
@@ -1019,10 +1445,20 @@
   }
 
   function resetChinaView() {
+    if (SMAP.active) { smapResetView(); return; }
     if (!map || !window.TMap) return;
     try {
       map.fitBounds(chinaBounds || new TMap.LatLngBounds(new TMap.LatLng(18, 73), new TMap.LatLng(54, 135)), { padding: 34 });
     } catch (e) { /* 控件不可用时保持现状 */ }
+  }
+
+  // 缩放一级（+1 放大 / -1 缩小）：两种地图共用
+  function zoomBy(delta) {
+    if (SMAP.active) { smapZoomBy(delta); return; }
+    if (!map) return;
+    try {
+      map.setZoom(Math.min(Math.max((map.getZoom() || 4) + delta, 3), 16));
+    } catch (e) { /* 忽略 */ }
   }
 
   // 地图右缘的 +/−/复位 按钮：手机上不用捏合也能缩放
@@ -1030,14 +1466,8 @@
     const zoomIn = $('#zoomIn');
     if (!zoomIn || zoomIn.dataset.bound === '1') return;
     zoomIn.dataset.bound = '1';
-    zoomIn.addEventListener('click', () => {
-      if (!map) return;
-      try { map.setZoom(Math.min((map.getZoom() || 4) + 1, 16)); } catch (e) { /* 忽略 */ }
-    });
-    $('#zoomOut').addEventListener('click', () => {
-      if (!map) return;
-      try { map.setZoom(Math.max((map.getZoom() || 4) - 1, 3)); } catch (e) { /* 忽略 */ }
-    });
+    zoomIn.addEventListener('click', () => zoomBy(1));
+    $('#zoomOut').addEventListener('click', () => zoomBy(-1));
     $('#zoomReset').addEventListener('click', resetChinaView);
   }
 
@@ -1503,17 +1933,32 @@
   function focusOnMap(type, name) {
     location.hash = '#/map';
     setTimeout(() => {
-      if (!mapReady || !map) return;
+      if (!mapReady) return;
+      const pts = type === 'province'
+        ? window.CITIES.filter(c => c[1] === name)
+        : window.CITIES.filter(c => c[0] === name);
+      if (!pts.length) return;
+
+      const lats = pts.map(p => p[2]), lngs = pts.map(p => p[3]);
+      const lat = (Math.min(...lats) + Math.max(...lats)) / 2;
+      const lng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
+
+      // 内置轮廓图：自己算缩放级别，让目标范围大约占视口的 60%
+      if (SMAP.active) {
+        const spanLat = Math.max(1.2, Math.max(...lats) - Math.min(...lats));
+        const spanLng = Math.max(1.2, Math.max(...lngs) - Math.min(...lngs));
+        const k = Math.min(SMAP.w * 0.6 / (spanLng * SMAP_KX), SMAP.h * 0.6 / spanLat);
+        smapAnimateTo(lat, lng, Math.min(k, SMAP.baseK * 60));
+        smapPulse(lat, lng);
+        return;
+      }
+
+      if (!map) return;
       try {
-        const pts = type === 'province'
-          ? window.CITIES.filter(c => c[1] === name)
-          : window.CITIES.filter(c => c[0] === name);
-        if (!pts.length) return;
         if (pts.length === 1) {
           map.setCenter(new TMap.LatLng(pts[0][2], pts[0][3]));
           map.setZoom(9);
         } else {
-          const lats = pts.map(p => p[2]), lngs = pts.map(p => p[3]);
           const bounds = new TMap.LatLngBounds(
             new TMap.LatLng(Math.min(...lats), Math.min(...lngs)),
             new TMap.LatLng(Math.max(...lats), Math.max(...lngs)));
@@ -2545,7 +2990,9 @@
       e.target.value = '';
     });
     $('#clearData').addEventListener('click', () => {
-      if (!window.confirm('确定清空全部旅行记录吗？本地与云端会一起删除，此操作无法撤销，建议先导出备份。')) return;
+      if (!window.confirm(cloud
+        ? '确定清空全部旅行记录吗？本地与云端会一起删除，此操作无法撤销，建议先导出备份。'
+        : '确定清空全部旅行记录吗？本机保存的记录会被删除，此操作无法撤销，建议先导出备份。')) return;
       writeStore([]);
       if (mapReady) refreshMarkers();
       renderStats();
@@ -2575,6 +3022,13 @@
   });
   renderStats();
   renderRecent();
+  // 页脚如实说明数据存在哪：配了云服务才提同步，否则明说是本机保存
+  const storageLine = $('#storageLine');
+  if (storageLine) {
+    storageLine.textContent = cloud
+      ? '行迹 · 记录会同步到云端，换设备也能看到'
+      : '行迹 · 记录保存在本机浏览器，关掉再来看都在';
+  }
   navigate();
   // 云端记忆：拉回历史记录、合并、补推本地改动（异步，不阻塞首屏）
   pullAndMerge();

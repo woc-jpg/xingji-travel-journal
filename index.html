@@ -117,6 +117,7 @@
             <span><i class="dot dot-unvisited"></i>未点亮省份</span>
           </div>
           <div class="map-hint">点省份飞入查看 · 城市点亮后出现</div>
+          <div class="map-mode-note" id="mapModeNote" hidden></div>
           <div class="map-search" id="mapSearch">
             <input type="text" id="mapSearchInput" placeholder="搜索省、市、县区、景点…" autocomplete="off" aria-label="在地图上搜索省份、城市或任意地点">
             <div class="map-search-list hidden" id="mapSearchList"></div>
@@ -352,7 +353,7 @@
       </main>
 
       <footer class="site-footer">
-        <span>行迹 · 记录云端同步，关掉再来看都在</span>
+        <span id="storageLine">行迹 · 记录保存在本机浏览器，关掉再来看都在</span>
         <span id="seedNotice"></span>
       </footer>
     </div>
@@ -390,6 +391,7 @@
 
   <script src="data.js"></script>
   <script src="counties.js"></script>
+  <script src="china-map.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
   <script src="app.js"></script>
 </body>
