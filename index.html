@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08101a">
+  <title>行迹 · 旅行足迹手账</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            paper: '#08101a',
+            sheet: '#0f1e34',
+            ink: '#e8f0fb',
+            muted: '#8397b3',
+            line: '#7ca2d829',
+            accent: '#4fdcf8'
+          },
+          fontFamily: {
+            sans: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+            serif: ['"Noto Serif SC"', '"Songti SC"', 'Georgia', 'serif']
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- 腾讯地图：默认代理模式，前端不承载任何密钥；必须在 SDK 之前配置 -->
+  <script type="text/javascript">
+    window._TMapSecurityConfig = {
+      serviceHost: 'http://127.0.0.1:__WB_HTTP_PORT__/_TMapService/_wbt/__WB_TMAP_SECRET__'
+    };
+  </script>
+  <script src="https://map.qq.com/api/gljs?v=1.exp&libraries=service"></script>
+</head>
+
+<body class="antialiased">
+  <a class="skip-link" href="#mainContent">跳到主要内容</a>
+  <div class="paper-grain" aria-hidden="true"></div>
+
+  <!-- 应用外壳：左侧导航栏 + 主内容区 -->
+  <div class="app-shell">
+    <aside class="app-side" aria-label="侧边导航">
+      <a class="brand" href="#/map" aria-label="行迹首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <span class="brand-name">行迹</span>
+          <span class="brand-sub">Map of My Journey</span>
+        </span>
+      </a>
+
+      <div class="traveler-card">
+        <span class="traveler-avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.6"/><path d="M5 19.5a7 7 0 0 1 14 0"/><path d="M17.5 3.5 19 5M5 5l1.5-1.5" opacity=".6"/></svg>
+        </span>
+        <span class="traveler-info">
+          <span class="traveler-name">亲爱的旅人</span>
+          <span class="traveler-meta" id="travelerMeta">还没出发</span>
+        </span>
+      </div>
+
+      <nav class="nav side-nav" aria-label="主导航">
+        <p class="nav-group-label" aria-hidden="true">探索</p>
+        <a href="#/map" data-nav="map">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4Z"/><path d="M9 4v13M15 7v13"/></svg>
+          <span>足迹地图</span>
+        </a>
+        <a href="#/timeline" data-nav="timeline">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>全部足迹</span>
+        </a>
+        <p class="nav-group-label" aria-hidden="true">记录</p>
+        <a href="#/new" data-nav="new">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>新增记录</span>
+        </a>
+        <p class="nav-group-label" aria-hidden="true">收藏</p>
+        <a href="#/gallery" data-nav="gallery">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="8.5" cy="9" r="1.4"/></svg>
+          <span>照片墙</span>
+        </a>
+        <a href="#/stats" data-nav="stats">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>数据看板</span>
+        </a>
+      </nav>
+
+      <div class="side-foot">
+        <p class="side-copy">只保存在这台设备上</p>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <main class="site-main" id="mainContent" tabindex="-1">
+    <!-- 地图视图（地图全屏铺满页面，两侧栏悬浮其上） -->
+    <section class="view" id="view-map">
+      <div class="map-layout">
+        <div class="map-frame" id="mapFrame">
+          <div class="map-canvas" id="mapCanvas"></div>
+          <div class="map-hud">
+            <p class="eyebrow">MAP OF MY JOURNEY</p>
+            <h2>探索世界<br>收藏所有的美好</h2>
+            <p>EXPLORE THE WORLD · KEEP EVERY MOMENT</p>
+            <div class="hud-rule"></div>
+            <a class="glass-btn glass-btn--cyan hud-cta" href="#/new">开始记录</a>
+          </div>
+          <div class="map-legend" aria-hidden="true">
+            <span><i class="dot dot-visited"></i>已点亮省份</span>
+            <span><i class="dot dot-unvisited"></i>未点亮省份</span>
+          </div>
+          <div class="map-hint">点省份飞入查看 · 城市点亮后出现</div>
+          <div class="map-search" id="mapSearch">
+            <input type="text" id="mapSearchInput" placeholder="搜索省、市、县区、景点…" autocomplete="off" aria-label="在地图上搜索省份、城市或任意地点">
+            <div class="map-search-list hidden" id="mapSearchList"></div>
+          </div>
+          <div class="map-zoom" role="group" aria-label="地图缩放">
+            <button type="button" id="zoomIn" aria-label="放大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" id="zoomOut" aria-label="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button type="button" id="zoomReset" aria-label="回到中国全境"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3.2-6.7M3 4v5h5"/></svg></button>
+          </div>
+        </div>
+
+        <aside class="map-side">
+          <div class="side-card glass-panel">
+            <p class="side-label">旅程印记</p>
+            <div class="header-stats" id="headerStats" aria-label="旅行数据概览"></div>
+            <div class="side-note">
+              <p id="sideQuote">路是走出来的，字是回头写下的。</p>
+            </div>
+            <div class="glass-divider" aria-hidden="true"></div>
+            <p class="side-label">最近的回忆</p>
+            <div id="recentList" class="recent-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 时间线视图 -->
+    <section class="view hidden" id="view-timeline">
+      <div class="view-heading">
+        <p class="eyebrow">MEMORY · 沿途的碎片</p>
+        <h1 class="view-title">全部足迹</h1>
+        <p class="view-desc">按时间倒序收好的照片与随笔，像贴在本子上的拍立得。这里只展示你已经提交的记录。</p>
+      </div>
+
+      <div class="filter-bar">
+        <label class="filter-item">
+          <span>省份</span>
+          <div class="city-combo">
+            <input type="search" id="filterProvinceSearch" placeholder="搜索省份…" autocomplete="off" aria-label="搜索省份">
+            <select id="filterProvince" aria-label="选择省份"><option value="">全部省份</option></select>
+          </div>
+        </label>
+        <label class="filter-item">
+          <span>年份</span>
+          <div class="city-combo">
+            <input type="search" id="filterYearSearch" placeholder="搜索年份…" autocomplete="off" aria-label="搜索年份">
+            <select id="filterYear" aria-label="选择年份"><option value="">全部年份</option></select>
+          </div>
+        </label>
+        <button type="button" class="filter-reset" id="filterReset">清除筛选</button>
+        <div class="timeline-toggle" role="group" aria-label="足迹展示方式">
+          <button type="button" class="toggle-btn active" data-tl-mode="province" aria-pressed="true">按省份</button>
+          <button type="button" class="toggle-btn" data-tl-mode="year" aria-pressed="false">按年份</button>
+        </div>
+        <span class="filter-count" id="filterCount"></span>
+      </div>
+
+      <div id="timelineGrid" class="province-groups"></div>
+      <div id="yearTimeline" class="year-timeline hidden"></div>
+    </section>
+
+    <!-- 照片墙视图 -->
+    <section class="view hidden" id="view-gallery">
+      <div class="view-heading">
+        <p class="eyebrow">GALLERY · 影像记录</p>
+        <h1 class="view-title">城市照片墙</h1>
+        <p class="view-desc">走过的城市，照片收进这里。点开任意一张，翻看那座城的全部瞬间。</p>
+      </div>
+
+      <div class="filter-bar">
+        <label class="filter-item">
+          <span>省份</span>
+          <div class="city-combo">
+            <input type="search" id="galleryProvinceSearch" placeholder="搜索省份…" autocomplete="off" aria-label="搜索省份">
+            <select id="galleryProvince" aria-label="选择省份"><option value="">全部省份</option></select>
+          </div>
+        </label>
+        <label class="filter-item">
+          <span>城市</span>
+          <div class="city-combo">
+            <input type="search" id="galleryCitySearch" placeholder="搜索城市…" autocomplete="off" aria-label="搜索城市">
+            <select id="galleryCity" aria-label="选择城市"><option value="">全部城市</option></select>
+          </div>
+        </label>
+        <button type="button" class="filter-reset" id="galleryReset">清除筛选</button>
+        <span class="filter-count" id="galleryCount"></span>
+      </div>
+
+      <div id="galleryGrid" class="gallery-grid"></div>
+    </section>
+
+    <!-- 数据看板视图 -->
+    <section class="view hidden" id="view-stats">
+      <div class="view-heading">
+        <p class="eyebrow">DATA · 走过的数据</p>
+        <h1 class="view-title">数据看板</h1>
+        <p class="view-desc">把走过的路，变成看得见的数字。全部来自你提交的记录。</p>
+      </div>
+
+      <div class="dash-hero">
+        <p class="eyebrow">JOURNEY IN NUMBERS</p>
+        <h2 class="dash-hero-title">人生足迹数据</h2>
+        <div class="dash-nums" id="dashNums"></div>
+      </div>
+
+      <div class="dash-grid">
+        <div class="dash-panel">
+          <h3>年度足迹</h3>
+          <p class="chart-caption">每年留下的记录段数</p>
+          <div class="chart-bars" id="chartYears"></div>
+        </div>
+        <div class="dash-panel">
+          <h3>城市排行</h3>
+          <p class="chart-caption">去得最多的地方</p>
+          <div class="rank-list" id="rankCities"></div>
+          <p class="rank-tip">点亮更多城市，让榜单慢慢变长。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 省份详情视图 -->
+    <section class="view hidden" id="view-province">
+      <a class="back-link" href="#/timeline"><span class="back-arrow" aria-hidden="true">←</span><span>返回全部足迹</span><span class="back-sub">全部足迹</span></a>
+      <div class="detail-hero" id="provinceHero">
+        <div class="detail-hero-cover" id="provinceHeroCover"></div>
+        <p class="eyebrow">PROVINCE · 省份</p>
+        <h1 class="detail-hero-title" id="provinceTitle">省份</h1>
+        <p class="detail-hero-sub" id="provinceMeta"></p>
+        <div class="detail-hero-stats" id="provinceStats"></div>
+      </div>
+      <div id="provinceGrid" class="fragment-grid"></div>
+    </section>
+
+    <!-- 城市详情视图 -->
+    <section class="view hidden" id="view-city">
+      <a class="back-link" href="#/timeline"><span class="back-arrow" aria-hidden="true">←</span><span>返回全部足迹</span><span class="back-sub">全部足迹</span></a>
+      <div class="detail-hero" id="cityHero">
+        <div class="detail-hero-cover" id="cityHeroCover"></div>
+        <p class="eyebrow" id="cityProvince">CITY · 城市</p>
+        <h1 class="detail-hero-title" id="cityTitle">城市</h1>
+        <p class="detail-hero-sub" id="cityMeta"></p>
+        <div class="detail-hero-stats" id="cityStats"></div>
+      </div>
+      <div class="city-tools">
+        <button type="button" class="outline-btn" id="addNoteBtn">＋ 给这里添加一段随笔</button>
+        <span class="city-tool-tip" id="cityToolTip"></span>
+      </div>
+      <form id="noteComposer" class="note-composer hidden">
+        <label class="field-label" for="newNoteText">你写下的话</label>
+        <textarea id="newNoteText" rows="3" placeholder="天气、街角的那家店、路上遇到的人……"></textarea>
+        <div class="composer-actions">
+          <button type="submit" class="primary-btn small">保存这段随笔</button>
+          <button type="button" class="mini-link" id="cancelNote">取消</button>
+        </div>
+      </form>
+      <div id="cityGrid" class="fragment-grid"></div>
+    </section>
+
+    <!-- 新增记录视图 -->
+    <section class="view hidden" id="view-new">
+      <div class="view-heading">
+        <p class="eyebrow">NEW · 记下这一段</p>
+        <h1 class="view-title">新增记录</h1>
+        <p class="view-desc">选择城市、上传照片、写几句话——提交后可在「全部足迹」里查看。</p>
+      </div>
+
+      <form id="recordForm" class="record-form" novalidate>
+        <div class="form-step">
+          <div class="step-head"><span class="step-no">01</span><span>选择城市与日期</span></div>
+          <div class="form-row form-row-3">
+            <label class="field">
+              <span class="field-label">城市</span>
+              <div class="city-combo">
+                <input type="search" id="formCitySearch" placeholder="输入城市或省份名搜索…" autocomplete="off" aria-label="搜索城市">
+                <input type="hidden" id="formCity">
+                <button type="button" class="combo-arrow" id="formCityArrow" aria-label="展开城市列表" aria-expanded="false">
+                  <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="combo-dropdown hidden" id="formCityDrop" role="listbox" aria-label="按省份选择城市"></div>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">出发日期</span>
+              <input type="date" id="formDateStart" required>
+            </label>
+            <label class="field">
+              <span class="field-label">返程日期 <em>当天往返可选同一天</em></span>
+              <input type="date" id="formDateEnd" required>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-step">
+          <div class="step-head"><span class="step-no">02</span><span>放上照片</span></div>
+          <label class="upload-zone" for="formPhotos">
+            <input type="file" id="formPhotos" accept="image/*" multiple hidden>
+            <span class="upload-icon" aria-hidden="true">＋</span>
+            <span class="upload-text">点击选择照片，可多选</span>
+            <span class="upload-sub">图片会压缩后保存在本机浏览器中</span>
+          </label>
+          <div class="upload-bar">
+            <button type="button" class="upload-btn" id="choosePhotos">＋ 上传照片</button>
+            <span class="upload-count" id="photoCount">已选 0 张照片</span>
+          </div>
+          <div id="photoPreview" class="photo-preview"></div>
+        </div>
+
+        <div class="form-step">
+          <div class="step-head"><span class="step-no">03</span><span>写下随笔</span></div>
+          <label class="field">
+            <span class="field-label">这一趟，记住了什么</span>
+            <textarea id="formNote" rows="5" placeholder="天气、街角的那家店、路上遇到的人……" required></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">标签 <em>选填，用空格分隔</em></span>
+            <input type="text" id="formTags" placeholder="例如：独自旅行 海边 慢下来">
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="primary-btn" id="submitRecord">提交</button>
+          <span class="form-tip" id="formTip" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+
+      <div class="data-tools">
+        <button type="button" id="exportData">导出记录</button>
+        <button type="button" id="importData">导入记录</button>
+        <input type="file" id="importFile" accept="application/json" hidden>
+        <button type="button" id="clearData" class="danger-link">清空全部记录</button>
+      </div>
+    </section>
+      </main>
+
+      <footer class="site-footer">
+        <span>行迹 · 记录云端同步，关掉再来看都在</span>
+        <span id="seedNotice"></span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="map-tooltip" id="mapTooltip" role="tooltip" aria-hidden="true"></div>
+
+  <!-- 地点卡片快捷菜单：双击地点卡片打开 -->
+  <div class="place-menu hidden" id="placeMenu" role="menu" aria-label="地点操作">
+    <p class="place-menu-title" id="placeMenuTitle"></p>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="open">进入足迹</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="photos">在照片墙查看</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="locate">在地图上定位</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="new">在这里新增一段</button>
+    <span class="place-menu-sep" role="separator"></span>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="pin">置顶这个地点</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="share">复制分享文案</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="export">导出这里的足迹</button>
+    <button type="button" class="place-menu-item" role="menuitem" data-menu-act="copy">复制地点名</button>
+    <span class="place-menu-sep" role="separator"></span>
+    <button type="button" class="place-menu-item danger" role="menuitem" data-menu-act="delete">删除这个地点的足迹</button>
+  </div>
+  <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="照片预览">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="关闭">×</button>
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightboxPrev" aria-label="上一张照片">‹</button>
+    <div class="lightbox-stage">
+      <img class="lightbox-stack prev" id="lightboxPrevCard" alt="" aria-hidden="true">
+      <img class="lightbox-stack next" id="lightboxNextCard" alt="" aria-hidden="true">
+      <img class="lightbox-main" id="lightboxImg" alt="旅行照片预览">
+    </div>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightboxNext" aria-label="下一张照片">›</button>
+    <span class="lightbox-counter" id="lightboxCounter" aria-live="polite"></span>
+    <span class="lightbox-tip" aria-hidden="true">轻点切换 · 左右滑翻页 · 双指缩放</span>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="counties.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

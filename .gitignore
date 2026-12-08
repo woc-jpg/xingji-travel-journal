@@ -1,0 +1,5 @@
+.workbuddy/
+.wbapp_*.genie
+__verify.html
+.DS_Store
+Thumbs.db
